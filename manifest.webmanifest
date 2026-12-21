@@ -1,0 +1,1 @@
+{ "name": "Busola", "short_name": "Busola", "start_url": ".", "display": "standalone", "background_color": "#eceee8", "theme_color": "#161c1e", "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }] }

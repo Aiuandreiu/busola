@@ -1,0 +1,36 @@
+name: Deploy to GitHub Pages
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '20 3 * * 1'      # Mondays: refresh petrol stations and transit timetables
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Refresh data
+        if: github.event_name != 'push'
+        continue-on-error: true
+        run: |
+          node tools/update-stations.mjs || git checkout -- data/fuel      # keep the old copy if a source is down
+          node tools/build-transit.mjs || git checkout -- data/transit
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add data
+          git diff --cached --quiet || (git commit -m "Refresh stations and timetables" && git push)
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+      - id: deploy
+        uses: actions/deploy-pages@v4
