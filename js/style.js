@@ -87,12 +87,6 @@ export function buildStyle({ theme, lang, mode, threeD, sources, poiFilter }) {
       omt('country', 'line', 'boundary', { filter: ['all', ['==', ['get', 'admin_level'], 2], ['!=', ['get', 'maritime'], 1]],
         paint: { 'line-color': c.border, 'line-width': zoom(3, 0.7, 8, 1.8, 14, 3) } }),
 
-      { id: 'route-case', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: { 'line-color': theme === 'dark' ? '#0c1113' : '#ffffff', 'line-width': zoom(5, 6, 14, 12, 18, 24) } },
-      { id: 'alt', type: 'line', source: 'alts', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': theme === 'dark' ? '#5c7387' : '#93a9bd', 'line-width': zoom(5, 3, 14, 6.5) } },
-      { id: 'route', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: { 'line-color': theme === 'dark' ? '#6fb7ff' : '#1f6fd1', 'line-width': zoom(5, 3.2, 14, 7, 18, 16) } },
-
       // Public transport
       { id: 'tr-case', type: 'line', source: 'lines', filter: ['==', ['get', 'k'], 'metro'], layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: { 'line-offset': ['interpolate', ['exponential', 1.5], ['zoom'], 9, ['*', ['get', 'o'], 0.9], 13, ['*', ['get', 'o'], 2.6], 17, ['*', ['get', 'o'], 5]], 'line-color': c.halo, 'line-width': zoom(9, 3.5, 13, 9, 17, 15) } },
@@ -102,13 +96,19 @@ export function buildStyle({ theme, lang, mode, threeD, sources, poiFilter }) {
       { id: 'tr-open-case', type: 'line', source: 'openline', filter: ['==', ['geometry-type'], 'LineString'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': c.halo, 'line-width': zoom(9, 5, 14, 11) } },
       { id: 'tr-open', type: 'line', source: 'openline', filter: ['==', ['geometry-type'], 'LineString'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'c'], 'line-width': zoom(9, 3, 14, 6.5) } },
 
+      // Street names go under the route, so they never break up its line.
+      label('l-street', 'transportation_name', cls('primary', 'secondary', 'tertiary', 'minor', 'trunk'), [13, 10, 18, 14],
+        { minzoom: 13, color: c.text2, layout: { 'symbol-placement': 'line', 'text-rotation-alignment': 'map' } }),
+      { id: 'route-case', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': theme === 'dark' ? '#0c1113' : '#ffffff', 'line-width': zoom(5, 6, 14, 12, 18, 24) } },
+      { id: 'alt', type: 'line', source: 'alts', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': theme === 'dark' ? '#5c7387' : '#93a9bd', 'line-width': zoom(5, 3, 14, 6.5) } },
+      { id: 'route', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': theme === 'dark' ? '#6fb7ff' : '#1f6fd1', 'line-width': zoom(5, 3.2, 14, 7, 18, 16) } },
       { id: 'trip-walk', type: 'line', source: 'trip', filter: ['has', 'walk'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': theme === 'dark' ? '#6fb7ff' : '#1f6fd1', 'line-width': zoom(9, 3, 15, 5.5), 'line-dasharray': [0.1, 1.8] } },
       { id: 'trip-case', type: 'line', source: 'trip', filter: ['all', ['==', ['geometry-type'], 'LineString'], ['!', ['has', 'walk']]], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': c.halo, 'line-width': zoom(9, 7, 14, 13) } },
       { id: 'trip-line', type: 'line', source: 'trip', filter: ['all', ['==', ['geometry-type'], 'LineString'], ['!', ['has', 'walk']]], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'c'], 'line-width': zoom(9, 4, 14, 8) } },
 
       label('l-water', 'water_name', ['==', ['geometry-type'], 'Point'], [4, 11, 12, 14], { color: c.waterText }),
-      label('l-street', 'transportation_name', cls('primary', 'secondary', 'tertiary', 'minor', 'trunk'), [13, 10, 18, 14],
-        { minzoom: 13, color: c.text2, layout: { 'symbol-placement': 'line', 'text-rotation-alignment': 'map' } }),
       omt('shield', 'symbol', 'transportation_name', { minzoom: 7, filter: ['all', ['has', 'ref'], cls('motorway', 'trunk', 'primary')],
         layout: { 'symbol-placement': ['step', ['zoom'], 'point', 10, 'line'], 'symbol-spacing': 420, 'icon-image': ['concat', 'shield|', ['get', 'ref']],
           'icon-rotation-alignment': 'viewport', 'icon-padding': 12 } }),
