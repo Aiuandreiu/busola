@@ -6,11 +6,13 @@ import { trip, fetchRoutes, measure, stepText, arrow, plainSteps, adoptRides } f
 import { createRide, step, skip, expected } from './ride.js';
 import { plan } from './planner.js';
 import { hhmm, lineBadge, slice } from './transit.js';
+import { routeLimits, trailLimits, readySound, warn } from './limits.js';
+import { showScene, sceneRoute, sceneAt, roadAt } from './scene.js';
 
 const HOW = {
-  car: { zoom: 17.5, pitch: 58, off: 45, near: 7, far: 26, arrive: 30 },       // off, arrive: metres; near, far: seconds before a turn
-  bike: { zoom: 17.6, pitch: 50, off: 35, near: 7, far: 25, arrive: 20 },
-  foot: { zoom: 18, pitch: 40, off: 30, near: 9, far: 0, arrive: 15 },
+  car: { zoom: 17.5, near3d: 19, pitch: 65, off: 45, near: 7, far: 26, arrive: 30 },       // off, arrive: metres; near, far: seconds before a turn
+  bike: { zoom: 17.6, near3d: 18.8, pitch: 61, off: 35, near: 7, far: 25, arrive: 20 },
+  foot: { zoom: 18, near3d: 19, pitch: 58, off: 30, near: 9, far: 0, arrive: 15 },
   transit: { pitch: 45 },
 };
 let nav = null;
@@ -20,8 +22,8 @@ function use(route) {
   const cum = measure(route.coords), total = cum.at(-1), scale = total / (route.steps.reduce((a, s) => a + s.distance, 0) || 1), keep = new Set(plainSteps(route.steps));
   let at = 0, left = route.steps.reduce((a, s) => a + s.duration, 0); const marks = [];
   for (const s of route.steps) { marks.push({ at, step: s, left, show: keep.has(s), said: 0 }); at += s.distance * scale; left -= s.duration; }
-  Object.assign(nav, { route, cum, total, marks, s: 0, shown: 0, seg: 1, off: 0 });
-  setSource('alts', EMPTY); setSource('route', lineOf(route.coords));
+  Object.assign(nav, { route, cum, total, marks, s: 0, shown: 0, seg: 1, off: 0, limits: nav.by === 'car' ? routeLimits(route.coords, cum) : null });
+  setSource('alts', EMPTY); setSource('route', lineOf(route.coords)); sceneRoute(route.coords, route.steps);
 }
 const spotAt = s => {
   const { cum, route: { coords: c } } = nav; let lo = 1, hi = cum.length - 1;
@@ -64,7 +66,16 @@ async function onFix(p) {
     else announce(p);
     setSource('route', lineOf([spotAt(nav.s).at, ...nav.route.coords.slice(spotAt(nav.s).i)]));
   }
-  hud(); wake();
+  speedCheck(p); hud(); wake();
+}
+/** Finds the limit here and warns once when it is passed, then again every half minute while it lasts. */
+function speedCheck(p) {
+  if (nav.by !== 'car') return;
+  const s = nav.route && !nav.off ? nav.s : null, limit = nav.limit = s === null ? (nav.trail ??= trailLimits()).at(p) : nav.limits.at(s) || roadAt(s)?.speed || 0;
+  const fast = limit > 0 && (p.speed || 0) * 3.6 > limit + 5; nav.fast = fast ? (nav.limitWas === limit ? nav.fast || 0 : 0) + 1 : 0; nav.limitWas = limit;
+  if (nav.fast < 2 || (nav.warned?.limit === limit && Date.now() - nav.warned.at < 30e3)) return;
+  nav.warned = { limit, at: Date.now() }; if (nav.quiet) return;
+  warn(); if (!('speechSynthesis' in window) || !speechSynthesis.speaking) setTimeout(() => say(t.tooFast(limit)), 450);      // never talks over a turn
 }
 async function reroute(p) {
   if (nav.busy || Date.now() - (nav.tried || 0) < 8000) return hud();
@@ -105,8 +116,9 @@ function frame(time) {
   if (nav.at && Math.abs(at[0] - nav.at[0]) + Math.abs(at[1] - nav.at[1]) < 2e-7 && Math.abs(nav.dir - nav.drawn) < 0.1 && !nav.moveCamera) return;
   nav.at = at; nav.drawn = nav.dir; nav.moveCamera = false;
   nav.puck.setLngLat(at).setRotation(nav.dir);
+  if (nav.ride) sceneAt(at, 0, null, false); else sceneAt(at, nav.dir, nav.route && !nav.off ? nav.shown : null);
   if (nav.follow && !nav.held) {
-    const how = HOW[nav.by], zoom = nav.ride ? { walk: 17, wait: 16.5, ride: 15.2 }[nav.now?.kind] || 17 : how.zoom - (nav.tilt ? 0 : 0.5) - (nav.by === 'car' ? Math.min(1.8, (p.speed || 0) / 16) : 0);
+    const how = HOW[nav.by], zoom = nav.ride ? { walk: 17, wait: 16.5, ride: 15.2 }[nav.now?.kind] || 17 : (nav.tilt ? how.near3d : how.zoom) - (nav.by === 'car' ? Math.min(nav.tilt ? 1.8 : 1.2, (p.speed || 0) / 16) : 0);
     const pitch = nav.tilt ? how.pitch : 0;
     nav.zoom = nav.zoom === undefined ? zoom : nav.zoom + (zoom - nav.zoom) * k;
     nav.pitch = nav.pitch === undefined ? pitch : Math.abs(pitch - nav.pitch) < 0.3 ? pitch : nav.pitch + (pitch - nav.pitch) * k;
@@ -167,6 +179,12 @@ function rideHud(s, now) {
 $('#nav-top').addEventListener('click', e => { if (nav?.ride && e.target.closest('#nav-skip')) { skip(nav.ride); rideTick(); } });
 
 /* ---------- display ---------- */
+/** Which lanes lead to the next turn, shown once it is near. */
+function lanes(m) {
+  const list = m.step.intersections?.[0]?.lanes; if (nav.by !== 'car' || !list || list.length < 2 || m.at - nav.s > 700 || list.every(l => l.valid)) return '';
+  const turn = i => /uturn/.test(i) ? 'uturn' : /left/.test(i) ? 'left' : /right/.test(i) ? 'right' : 'straight', want = turn(m.step.maneuver.modifier || '');
+  return `<div class="lanes" role="img" aria-label="${t.lanes}">${list.map(l => { const ways = l.indications.map(turn); return `<i class="${l.valid ? 'on' : ''}">${icon({ left: 'left', right: 'right', uturn: 'uturn' }[l.valid && ways.includes(want) ? want : ways[0]] || 'up')}</i>`; }).join('')}</div>`;
+}
 function hud() {
   if (nav.ride) return rideTick();
   const top = $('#nav-top'), p = nav.fix, m = nav.route && nextMark();
@@ -175,10 +193,11 @@ function hud() {
   else if (nav.done) top.innerHTML = `${icon('flag')}<p>${t.steps.arrive}</p>`;
   else if (m) {
     const after = nav.marks.slice(nav.marks.indexOf(m) + 1).find(x => x.show), close = after && after.at - m.at < (nav.by === 'car' ? 180 : 50);
-    top.innerHTML = `${icon(arrow(m.step.maneuver))}<div><b>${dist(Math.max(10, m.at - nav.s))}</b><p>${esc(stepText(m.step))}</p></div>${close ? `<span>${t.then}${icon(arrow(after.step.maneuver))}</span>` : ''}`;
+    top.innerHTML = `${icon(arrow(m.step.maneuver))}<div><b>${dist(Math.max(10, m.at - nav.s))}</b><p>${esc(stepText(m.step))}</p>${lanes(m)}</div>${close ? `<span>${t.then}${icon(arrow(after.step.maneuver))}</span>` : ''}`;
   }
   top.hidden = !!p && !nav.route;
   $('#nav-speed').innerHTML = `<b>${Math.round((p?.speed || 0) * 3.6)}</b>km/h`;
+  const limit = nav.by === 'car' && p ? nav.limit : 0; $('#nav-limit').hidden = !limit; $('#nav-limit').textContent = limit || ''; for (const id of ['limit', 'speed']) $(`#nav-${id}`).classList.toggle('over', !!nav.fast); $('#nav-limit').setAttribute('aria-label', limit ? `${t.limit} ${limit}` : '');
   let left = '';
   if (nav.route && p) {
     const i = nav.marks.findLastIndex(x => x.at <= nav.s + 0.1), a = nav.marks[i], b = nav.marks[i + 1], u = b ? (nav.s - a.at) / ((b.at - a.at) || 1) : 1, secs = a.left - (a.left - (b?.left ?? 0)) * u;
@@ -191,20 +210,21 @@ function buttons() {
   $('#nav-end').innerHTML = icon('close'); $('#nav-voice').innerHTML = icon(nav.quiet ? 'mute' : 'voice'); $('#nav-all').innerHTML = icon('route'); $('#nav-centre').innerHTML = `${icon('locate')}${t.recentre}`;
   for (const [id, k] of [['end', 'endNav'], ['voice', 'voice'], ['all', 'overview']]) { $(`#nav-${id}`).title = t[k]; $(`#nav-${id}`).setAttribute('aria-label', t[k]); }
   $('#nav-voice').setAttribute('aria-pressed', !nav.quiet); $('#nav-all').hidden = !nav.route && !nav.ride;
+  nav.puck.getElement().classList.toggle('gone', nav.tilt && !nav.ride);      // the 3D scene draws its own marker
   $('#nav-tilt').textContent = nav.tilt ? '2D' : '3D'; $('#nav-tilt').title = t.tilt; $('#nav-tilt').setAttribute('aria-pressed', nav.tilt); $('#nav-speed').hidden = !!nav.ride;
 }
 
 /** route: from directions, a transit journey when by is 'transit', or null for a moving map with no destination.
     preview: simulate the trip. */
 export function startNav(route, by, preview = false) {
-  if (nav) stopNav();
+  if (nav) stopNav(); readySound();
   if (!preview && !navigator.geolocation) return toast(t.locateFail);
   const el = document.createElement('div'); el.className = 'puck'; el.innerHTML = '<svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="22" fill="#fff"/><path d="M24 7l12 30-12-6-12 6z" fill="#1d5fc4"/></svg>';
   nav = { by, goal: trip.to, quiet: mem.get('quiet', false), tilt: mem.get('nav3d', false), off: 0, s: 0, preview, puck: new maplibregl.Marker({ element: el, rotationAlignment: 'map', pitchAlignment: 'map' }).setLngLat(route?.coords?.[0] || map.getCenter()).addTo(map) };
   const ride = by === 'transit' ? route : null;
   if (ride) { nav.ride = createRide(ride, preview); el.classList.add('spot'); el.innerHTML = ''; nav.timer = setInterval(rideTick, 1000); if (preview) nav.virtual = ride.dep; }
   else if (route) use(route);
-  document.body.classList.add('nav'); $('#nav').hidden = false; setSource('me', EMPTY); raise(nav.tilt); buttons(); hud(); follow(true);
+  document.body.classList.add('nav'); $('#nav').hidden = false; setSource('me', EMPTY); if (!route || ride) sceneRoute(null); showScene(nav.tilt); buttons(); hud(); follow(true);
   if (route && !ride) say(stepText(route.steps[0]));                   // also unlocks speech on phones, which needs a press first
   if (preview && ride) simulateRide();
   else if (preview) simulate();
@@ -232,7 +252,7 @@ export function stopNav() {
   if (!nav) return;
   const n = nav; if (n.watch !== undefined) navigator.geolocation.clearWatch(n.watch);
   clearInterval(n.timer); cancelAnimationFrame(n.raf); n.puck.remove(); n.lock?.release?.().catch(() => {}); if ('speechSynthesis' in window) speechSynthesis.cancel();
-  nav = null; raise(state.threeD); document.body.classList.remove('nav'); $('#nav').hidden = true;
+  nav = null; showScene(false); sceneRoute(null); raise(state.threeD); document.body.classList.remove('nav'); $('#nav').hidden = true;
   map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 }); map.jumpTo({ pitch: state.threeD ? 58 : 0, bearing: 0 });
   if (state.me && !n.preview) setSource('me', point(...state.me));
   document.dispatchEvent(new Event('navended'));
@@ -247,7 +267,7 @@ async function wake() {
 $('#nav-end').addEventListener('click', stopNav);
 $('#nav-centre').addEventListener('click', () => follow(true));
 $('#nav-voice').addEventListener('click', () => { nav.quiet = !nav.quiet; mem.set('quiet', nav.quiet); if (nav.quiet) speechSynthesis?.cancel(); buttons(); });
-$('#nav-tilt').addEventListener('click', () => { nav.tilt = !nav.tilt; mem.set('nav3d', nav.tilt); nav.moveCamera = true; raise(nav.tilt); buttons(); if (!nav.follow) map.easeTo({ pitch: nav.tilt ? HOW[nav.by].pitch : 0 }); });
+$('#nav-tilt').addEventListener('click', () => { nav.tilt = !nav.tilt; mem.set('nav3d', nav.tilt); nav.moveCamera = true; showScene(nav.tilt); buttons(); if (!nav.follow) map.easeTo({ pitch: nav.tilt ? HOW[nav.by].pitch : 0 }); });
 $('#nav-all').addEventListener('click', () => {
   follow(false); map.jumpTo({ pitch: 0, bearing: 0 });
   if (nav.ride) return fit(nav.ride.j.parts.flatMap(p => p.walk ? [p.from, p.to] : slice(p.pat, p.i, p.j)), 60);

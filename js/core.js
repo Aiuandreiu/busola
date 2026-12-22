@@ -27,11 +27,11 @@ export function setLang(l) { state.lang = l; t = strings(l); mem.set('lang', l);
 
 /* ---------- map ---------- */
 const sources = Object.fromEntries(['stations', 'route', 'alts', 'selected', 'me', 'lines', 'openline', 'stops', 'vehicles', 'trip'].map(k => [k, EMPTY]));
-let raised = false;
-const styleNow = () => buildStyle({ ...state, threeD: raised, sources });
+let raised = false, detailed = false;
+const styleNow = () => buildStyle({ ...state, threeD: raised, detail: detailed, sources });
 export const map = new maplibregl.Map({
   container: 'map', style: styleNow(), hash: 'map', bounds: [[20.2, 43.6], [29.8, 48.3]], fitBoundsOptions: { padding: padding(20) },
-  attributionControl: false, maxPitch: 70,
+  attributionControl: false, canvasContextAttributes: { antialias: true }, maxPitch: 70,
 });
 map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right');
 install(map);
@@ -39,8 +39,8 @@ let ready = false;
 map.once('load', () => { ready = true; for (const id in sources) map.getSource(id)?.setData(sources[id]); });
 export function setSource(id, data) { sources[id] = data; if (ready || map.getSource(id)) map.getSource(id)?.setData(data); }
 export const restyle = () => map.setStyle(styleNow());
-/** Raised buildings instead of flat ones. */
-export function raise(on) { raised = on; for (const [id, show] of [['building-3d', on], ['building', !on]]) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', show ? 'visible' : 'none'); }
+/** Raised buildings instead of flat ones; `detail` adds the colours of the 3D navigation scene. */
+export function raise(on, detail = false) { raised = on; if (detail !== detailed) { detailed = detail; return restyle(); } for (const [id, show] of [['building-3d', on], ['building', !on]]) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', show ? 'visible' : 'none'); }
 /** Run once the style can be edited. */
 export const whenReady = f => ready ? f() : map.once('load', f);
 
